@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Connect Four</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; background: #0f172a; color: #f8fafc; padding: 1rem;
+    }
+    h1 { margin: 0 0 0.75rem; font-size: 1.8rem; }
+    .controls { display: flex; gap: 0.75rem; margin-bottom: 0.75rem; flex-wrap: wrap; justify-content: center; }
+    button, select {
+      background: #1e293b; color: #f8fafc; border: 1px solid #334155;
+      padding: 0.5rem 1rem; border-radius: 8px; font-size: 0.95rem; font-weight: 600; cursor: pointer;
+    }
+    button:hover, select:hover { background: #334155; }
+    #status { font-size: 1.25rem; font-weight: 700; margin: 0.35rem 0; color: #ef4444; }
+    #scoreboard { font-size: 0.95rem; color: #94a3b8; margin-bottom: 0.85rem; }
+    #board {
+      display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px;
+      background: #1d4ed8; padding: 12px; border-radius: 14px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); max-width: 490px; width: 100%;
+    }
+    .cell {
+      aspect-ratio: 1 / 1; background: #020617; border-radius: 50%;
+      cursor: pointer; transition: transform 0.12s ease, background 0.18s ease;
+      border: 3px solid transparent;
+    }
+    .cell:hover { transform: scale(1.05); }
+    .cell.p1 { background: #ef4444; }
+    .cell.p2 { background: #facc15; }
+    .cell.win { border-color: #ffffff; transform: scale(1.07); }
+  </style>
+</head>
+<body>
+  <h1>Connect Four</h1>
+  <div class="controls">
+    <select id="modeSelect" onchange="resetAll()">
+      <option value="ai" selected>Vs Computer (AI)</option>
+      <option value="pvp">2 Players</option>
+    </select>
+    <button onclick="resetBoard()">New Round</button>
+  </div>
+  <div id="status">Your Turn (Red)</div>
+  <div id="scoreboard">You (Red): 0 &nbsp;|&nbsp; AI (Yellow): 0</div>
+  <div id="board"></div>
+
+  <script>
+    const ROWS = 6, COLS = 7, EMPTY = 0, P1 = 1, P2 = 2;
+    const COL_ORDER = [3, 2, 4, 1, 5, 0, 6];
+    let board = [], currentPlayer = P1, gameOver = false, aiThinking = false;
+    let aiTimer = null, winCells = new Set(), scores = { 1: 0, 2: 0 };
+
+    const boardEl = document.getElementById("board");
+    const statusEl = document.getElementById("status");
+    const scoreEl = document.getElementById("scoreboard");
+    const modeEl = document.getElementById("modeSelect");
+    const isAI = () => modeEl.value === "ai";
+
+    function initGrid() {
+      boardEl.innerHTML = "";
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const cell = document.createElement("div");
+          cell.className = "cell";
+          cell.id = `cell-${r}-${c}`;
+          cell.onclick = () => handleMove(c);
+          boardEl.appendChild(cell);
+        }
+      }
+    }
+
+    function render() {
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const el = document.getElementById(`cell-${r}-${c}`);
+          let cls = "cell";
+          if (board[r][c] === P1) cls += " p1";
+          else if (board[r][c] === P2) cls += " p2";
+          if (winCells.has(`${r},${c}`)) cls += " win";
+          el.className = cls;
+        }
+      }
+    }
+
+    function updateScores() {
+      const p1Label = isAI() ? "You (Red)" : "Red";
+      const p2Label = isAI() ? "AI (Yellow)" : "Yellow";
+      scoreEl.innerHTML = `${p1Label}: ${scores[1]} &nbsp;|&nbsp; ${p2Label}: ${scores[2]}`;
+    }
+
+    function getOpenRow(b, col) {
+      for (let r = ROWS - 1; r >= 0; r--) if (b[r][col] === EMPTY) return r;
+      return -1;
+    }
+
+    function findWinLine(b, p) {
+      for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS - 3; c++)
+          if (b[r][c] === p && b[r][c+1] === p && b[r][c+2] === p && b[r][c+3] === p)
+            return [[r,c],[r,c+1],[r,c+2],[r,c+3]];
+      for (let r = 0; r < ROWS - 3; r++)
+        for (let c = 0; c < COLS; c++)
+          if (b[r][c] === p && b[r+1][c] === p && b[r+2][c] === p && b[r+3][c] === p)
+            return [[r,c],[r+1,c],[r+2,c],[r+3,c]];
+      for (let r = 0; r < ROWS - 3; r++)
+        for (let c = 0; c < COLS - 3; c++)
+          if (b[r][c] === p && b[r+1][c+1] === p && b[r+2][c+2] === p && b[r+3][c+3] === p)
+            return [[r,c],[r+1,c+1],[r+2,c+2],[r+3,c+3]];
+      for (let r = 3; r < ROWS; r++)
+        for (let c = 0; c < COLS - 3; c++)
+          if (b[r][c] === p && b[r-1][c+1] === p && b[r-2][c+2] === p && b[r-3][c+3] === p)
+            return [[r,c],[r-1,c+1],[r-2,c+2],[r-3,c+3]];
+      return null;
+    }
+
+    function handleMove(col) {
+      if (gameOver || aiThinking || (isAI() && currentPlayer === P2)) return;
+      if (dropDisc(col, currentPlayer) && !gameOver && isAI() && currentPlayer === P2) {
+        aiThinking = true;
+        aiTimer = setTimeout(() => {
+          aiTimer = null;
+          if (gameOver) { aiThinking = false; return; }
+          const [bestCol] = minimax(board, 5, -Infinity, Infinity, true);
+          aiThinking = false;
+          if (bestCol !== null) dropDisc(bestCol, P2);
+        }, 240);
+      }
+    }
+
+    function dropDisc(col, player) {
+      const row = getOpenRow(board, col);
+      if (row === -1) return false;
+      board[row][col] = player;
+
+      const line = findWinLine(board, player);
+      if (line) {
+        winCells = new Set(line.map(([r, c]) => `${r},${c}`));
+        gameOver = true;
+        aiThinking = false;
+        scores[player]++;
+        updateScores();
+        render();
+        statusEl.textContent = player === P1
+          ? (isAI() ? "You Win! (Red)" : "Red Wins!")
+          : (isAI() ? "AI Wins! (Yellow)" : "Yellow Wins!");
+        statusEl.style.color = player === P1 ? "#ef4444" : "#facc15";
+        return true;
+      }
+
+      if (board[0].every(cell => cell !== EMPTY)) {
+        gameOver = true;
+        aiThinking = false;
+        render();
+        statusEl.textContent = "It's a Draw!";
+        statusEl.style.color = "#cbd5e1";
+        return true;
+      }
+
+      currentPlayer = player === P1 ? P2 : P1;
+      statusEl.textContent = currentPlayer === P1
+        ? (isAI() ? "Your Turn (Red)" : "Red's Turn")
+        : (isAI() ? "AI Thinking..." : "Yellow's Turn");
+      statusEl.style.color = currentPlayer === P1 ? "#ef4444" : "#facc15";
+      render();
+      return true;
+    }
+
+    function evalWindow(win, p) {
+      const opp = p === P1 ? P2 : P1;
+      const pCnt = win.filter(x => x === p).length;
+      const oCnt = win.filter(x => x === opp).length;
+      const eCnt = win.filter(x => x === EMPTY).length;
+      if (pCnt === 4) return 100;
+      if (pCnt === 3 && eCnt === 1) return 6;
+      if (pCnt === 2 && eCnt === 2) return 2;
+      if (oCnt === 3 && eCnt === 1) return -8;
+      return 0;
+    }
+
+    function scoreBoard(b, p) {
+      let s = 0;
+      for (let r = 0; r < ROWS; r++) if (b[r][3] === p) s += 4;
+      for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS - 3; c++) s += evalWindow([b[r][c], b[r][c+1], b[r][c+2], b[r][c+3]], p);
+      for (let r = 0; r < ROWS - 3; r++)
+        for (let c = 0; c < COLS; c++) s += evalWindow([b[r][c], b[r+1][c], b[r+2][c], b[r+3][c]], p);
+      for (let r = 0; r < ROWS - 3; r++)
+        for (let c = 0; c < COLS - 3; c++) s += evalWindow([b[r][c], b[r+1][c+1], b[r+2][c+2], b[r+3][c+3]], p);
+      for (let r = 3; r < ROWS; r++)
+        for (let c = 0; c < COLS - 3; c++) s += evalWindow([b[r][c], b[r-1][c+1], b[r-2][c+2], b[r-3][c+3]], p);
+      return s;
+    }
+
+    function minimax(b, depth, alpha, beta, maxing) {
+      const valid = COL_ORDER.filter(c => b[0][c] === EMPTY);
+      const p2Won = Boolean(findWinLine(b, P2));
+      const p1Won = Boolean(findWinLine(b, P1));
+      if (depth === 0 || p2Won || p1Won || valid.length === 0) {
+        if (p2Won) return [null, 1000000 + depth];
+        if (p1Won) return [null, -1000000 - depth];
+        if (valid.length === 0) return [null, 0];
+        return [null, scoreBoard(b, P2)];
+      }
+      let bestCol = valid[0];
+      if (maxing) {
+        let val = -Infinity;
+        for (const c of valid) {
+          const r = getOpenRow(b, c);
+          const copy = b.map(row => [...row]);
+          copy[r][c] = P2;
+          const score = minimax(copy, depth - 1, alpha, beta, false)[1];
+          if (score > val) { val = score; bestCol = c; }
+          alpha = Math.max(alpha, val);
+          if (alpha >= beta) break;
+        }
+        return [bestCol, val];
+      } else {
+        let val = Infinity;
+        for (const c of valid) {
+          const r = getOpenRow(b, c);
+          const copy = b.map(row => [...row]);
+          copy[r][c] = P1;
+          const score = minimax(copy, depth - 1, alpha, beta, true)[1];
+          if (score < val) { val = score; bestCol = c; }
+          beta = Math.min(beta, val);
+          if (alpha >= beta) break;
+        }
+        return [bestCol, val];
+      }
+    }
+
+    function resetBoard() {
+      if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+      board = Array.from({ length: ROWS }, () => Array(COLS).fill(EMPTY));
+      currentPlayer = P1;
+      gameOver = false;
+      aiThinking = false;
+      winCells = new Set();
+      statusEl.textContent = isAI() ? "Your Turn (Red)" : "Red's Turn";
+      statusEl.style.color = "#ef4444";
+      render();
+    }
+
+    function resetAll() {
+      scores = { 1: 0, 2: 0 };
+      updateScores();
+      resetBoard();
+    }
+
+    initGrid();
+    resetBoard();
+  </script>
+</body>
+</html>
